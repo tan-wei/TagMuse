@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 import pytest
@@ -33,7 +33,9 @@ from tag_muse.metadata import Field, map_metadata, parse_date, presence_errors
 def snapshot_cases() -> dict[str, Any]:
     return cast(
         dict[str, Any],
-        json.loads((Path(__file__).parent / "data" / "snapshot_cases.json").read_text()),
+        json.loads(
+            (Path(__file__).parent / "data" / "snapshot_cases.json").read_text(encoding="utf-8")
+        ),
     )
 
 
@@ -339,12 +341,14 @@ def test_json_report_is_serializable(snapshot_cases: dict[str, Any]) -> None:
 def real_album(snapshot_cases: dict[str, Any], name: str) -> list[dict[str, Any]]:
     import copy
 
-    albums = json.loads((Path(__file__).parent / "data" / "album_tracks.json").read_text())
+    albums = json.loads(
+        (Path(__file__).parent / "data" / "album_tracks.json").read_text(encoding="utf-8")
+    )
     dataset = albums[name]
     records = []
     for row in dataset["tracks"]:
         record: dict[str, Any] = copy.deepcopy(snapshot_cases[dataset["base"]])
-        record["path"] = str(Path(record["path"]).parent / f"{row['track'][0]:02}.m4a")
+        record["path"] = str(PurePosixPath(record["path"]).parent / f"{row['track'][0]:02}.m4a")
         record["tags"]["trkn"] = [row["track"]]
         for field, key in (
             ("title", "\xa9nam"),
@@ -385,7 +389,9 @@ def test_real_combined_movement_title_names_every_movement() -> None:
     they are the multi-movement form and are now read as such rather than
     rejected, which is what the fixture was recording.
     """
-    albums = json.loads((Path(__file__).parent / "data" / "album_tracks.json").read_text())
+    albums = json.loads(
+        (Path(__file__).parent / "data" / "album_tracks.json").read_text(encoding="utf-8")
+    )
     for title in albums["multi_movement_titles"]:
         parsed = parse_title(title)
         assert len(parsed.movements) >= 2, title
@@ -1734,9 +1740,10 @@ def test_every_configured_identity_is_labelled_in_both_tables() -> None:
 def test_configuration_has_no_duplicate_keys() -> None:
     """A repeated key in a literal table silently drops the earlier entry."""
     import ast
-    from pathlib import Path
 
-    source = Path("src/tag_muse/classical.py").read_text()
+    source = (
+        Path(__file__).resolve().parent.parent / "src" / "tag_muse" / "classical.py"
+    ).read_text(encoding="utf-8")
     tree = ast.parse(source)
     for node in ast.walk(tree):
         if not isinstance(node, ast.Assign):

@@ -246,7 +246,7 @@ def main() -> None:
     args = parser.parse_args()
 
     policy = Policy()
-    data = json.loads(args.report.read_text())
+    data = json.loads(args.report.read_text(encoding="utf-8"))
     albums = data["albums"]
     diagnostics = data["diagnostics"]
     out: Path = args.out
@@ -275,7 +275,7 @@ def main() -> None:
     }
     records: dict[str, list[dict]] = defaultdict(list)
     library_name: dict[str, str] = {}
-    with gzip.open(args.snapshot, "rt") as handle:
+    with gzip.open(args.snapshot, "rt", encoding="utf-8") as handle:
         for line in handle:
             record = json.loads(line)
             if "path" not in record:
@@ -541,7 +541,7 @@ def main() -> None:
         "3. `composer_prefix_required` (96 张) 中 94 张是「以演奏者为中心」的专辑,",
         "   即用户明确暂缓的那一类, 先标记不过符合预期。",
     ]
-    (out / "README.md").write_text("\n".join(readme) + "\n")
+    (out / "README.md").write_text("\n".join(readme) + "\n", encoding="utf-8")
 
     print("写出:")
     for path in sorted(out.iterdir()):

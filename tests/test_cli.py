@@ -34,7 +34,9 @@ def test_suggest_command_placeholder(
 
 @pytest.fixture
 def audit_source(tmp_path: Path) -> Path:
-    cases = json.loads((Path(__file__).parent / "data" / "snapshot_cases.json").read_text())
+    cases = json.loads(
+        (Path(__file__).parent / "data" / "snapshot_cases.json").read_text(encoding="utf-8")
+    )
     record = cases["quintet"]
     record["tags"]["trkn"] = [[1, 1]]
     record["tags"]["\xa9alb"] = ["Brahms J: Clarinet Quintet - Mozgovenko, Borodin Quartet (1969)"]
@@ -58,7 +60,10 @@ def test_audit_python_config_is_loaded(
     audit_source: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config = tmp_path / "rules.py"
-    config.write_text("from tag_muse.classical import Policy\npolicy = Policy(catalogues={})\n")
+    config.write_text(
+        "from tag_muse.classical import Policy\npolicy = Policy(catalogues={})\n",
+        encoding="utf-8",
+    )
     assert (
         main(["scan", "--source", str(audit_source), "--audit", "--json", "--config", str(config)])
         == 1
@@ -77,7 +82,9 @@ def test_audit_text_summary_groups_composer_faults_by_album(
 ) -> None:
     """One bad credit reads as one album line, not one line per track."""
     # A snapshot whose only track carries an illegal composer credit.
-    cases = json.loads((Path(__file__).parent / "data" / "snapshot_cases.json").read_text())
+    cases = json.loads(
+        (Path(__file__).parent / "data" / "snapshot_cases.json").read_text(encoding="utf-8")
+    )
     record = cases["quintet"]
     record["tags"]["trkn"] = [[1, 1]]
     record["tags"]["\xa9alb"] = ["Reger: Clarinet Quintet - Mozgovenko, Borodin Quartet (1969)"]
