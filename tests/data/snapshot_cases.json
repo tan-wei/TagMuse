@@ -1,0 +1,26 @@
+{
+  "winterreise": {
+    "type": "track", "path": "Schubert F- Winterreise - Prey, Deutsch (1987)/01.m4a", "format": "MP4",
+    "tags": {"trkn": [[1, 24]], "disk": [[1, 1]], "©day": ["1987"], "©nam": ["Winterreise (librettist: Wilhelm Müller), Op.89; D.911 - 1. Gute Nacht 'Fremd bin ich eingezogen'"], "©grp": ["Lied (Baritone and Piano)"], "©wrt": ["Franz Peter Schubert (1797 - 1828)"], "©ART": ["Hermann Prey, Helmut Deutsch"], "aART": ["Hermann Prey, Helmut Deutsch"], "©alb": ["Schubert F: Winterreise - Prey, Deutsch (1987)"]}
+  },
+  "arrangement": {
+    "type": "track", "path": "Bach JS- 3 Flute Concertos - Rampal, Munclinger (1984)/01.m4a", "format": "MP4",
+    "tags": {"trkn": [[1, 10]], "disk": [[1, 1]], "©alb": ["Bach JS: 3 Flute Concertos - Rampal, Munclinger (1984)"], "aART": ["Ars Rediviva Orchestra of Prague"], "©ART": ["Jean-Pierre Rampal, Milan Munclinger"], "©wrt": ["Johann Sebastian Bach (1685 - 1750)"], "©grp": ["Solo Concerto (Flute, String Orchestra and Basso Continuo)"], "©nam": ["Flute Concerto in C Major (arranged from Harpsichord Concerto No.4 in A Major, BWV 1055 by Milan Munclinger), BWV 1055R - 1. Allegro"], "©day": ["1984"]}
+  },
+  "version": {
+    "type": "track", "path": "Bach JS- Cantata No.170, Cantata No.54, Cantata No.82 - Davies, Cohen (2015)/11.m4a", "format": "MP4",
+    "tags": {"trkn": [[11, 15]], "disk": [[1, 1]], "©day": ["2015"], "©nam": ["Cantata No.82 'Ich habe genung' (second version), BWV 82 - 1. Aria (A): Ich habe genung, ich habe den Heiland"], "©ART": ["Iestyn Davies, Jonathan Cohen"], "aART": ["Arcangelo"], "©alb": ["Bach JS: Cantata No.170, Cantata No.54, Cantata No.82 - Davies, Cohen (2015)"], "©grp": ["Sacred Cantata (Voice and Orchestra)"], "©wrt": ["Johann Sebastian Bach (1685 - 1750)"]}
+  },
+  "quintet": {
+    "type": "track", "path": "Brahms J- Clarinet Quintet; Mozart WA- String Quartet No.15 - Mozgovenko, Borodin Quartet (1969)/01.m4a", "format": "MP4",
+    "tags": {"trkn": [[1, 8]], "disk": [[1, 1]], "©day": ["1969"], "©nam": ["Brahms: Clarinet Quintet in B Minor, Op.115 - 1. Allegro"], "©ART": ["Ivan Mozgovenko, Borodin Quartet"], "©alb": ["Brahms J: Clarinet Quintet; Mozart WA: String Quartet No.15 - Mozgovenko, Borodin Quartet (1969)"], "aART": ["Ivan Mozgovenko, Borodin Quartet"], "©grp": ["Clarinet Quintet (Clarinet, 2 Violins, Viola and Cello)"], "©wrt": ["Johannes Brahms (1833 - 1897)"]}
+  },
+  "danzi": {
+    "type": "track", "path": "Danzi F- 2 Quintets, Quartet, Concerto Duo - Les Adieux (1997)/01.m4a", "format": "MP4",
+    "tags": {"trkn": [[1, 14]], "disk": [[1, 1]], "©day": ["1997"], "©nam": ["Quintet for Flute, Violin, 2 Violas, and Cello No.1 in E-flat Major (from 3 Quintets, Op.31; P.276), Op.50 No.1; P.276 No.1 - 1. Allegretto"], "©ART": ["Les Adieux"], "©alb": ["Danzi F: 2 Quintets, Quartet, Concerto Duo - Les Adieux (1997)"], "aART": ["Les Adieux"], "©wrt": ["Franz Danzi (1763 - 1826)"], "©grp": ["Quintet (Flute, Violin, 2 Violas and Cello)"]}
+  },
+  "excerpt": {
+    "type": "track", "path": "Sibelius J- Karelia Overture, 7 Symphonies, Pohjola's Daughter, Pelléas et Mélisande Suite [excerpts], Night Ride and Sunrise - Collins (1952, 1953, 1954, 1955) (CD 3)/05.m4a", "format": "MP4",
+    "tags": {"trkn": [[5, 10]], "disk": [[3, 4]], "©day": ["1954"], "©nam": ["Pelléas et Mélisande Suite [excerpts], Op.46 - 2. Mélisande"], "©wrt": ["Jean Sibelius (1865 - 1957)"], "©ART": ["Anthony Collins"], "aART": ["London Symphony Orchestra"], "©alb": ["Sibelius J: Karelia Overture, 7 Symphonies, Pohjola's Daughter, Pelléas et Mélisande Suite [excerpts], Night Ride and Sunrise - Collins (1952, 1953, 1954, 1955) (CD 3)"], "©grp": ["Suite (Orchestra)"]}
+  }
+}

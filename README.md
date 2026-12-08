@@ -25,7 +25,23 @@ The project starts with two goals:
 - `mutagen` reads audio metadata across common tagging formats.
 - `rapidfuzz` provides fuzzy matching for typo detection and candidate selection.
 - `ftfy` repairs mojibake and other broken Unicode text.
-- `lark` is available for future grammar-based parsing and rule DSL work.
+
+## Python Rules
+
+TagMuse uses ordinary Python functions rather than a standalone rule DSL.
+[requirements.md](requirements.md) consolidates the current requirements, failure
+semantics, open questions, and implementation roadmap. Earlier DSL samples and
+discussion files are historical reference only.
+
+The Python pipeline now maps native MP4/ID3 fields, parses classical titles,
+catalogues and names, matches instrumentation to performer credits, checks complete
+album membership and playback order, and derives expected album names from tracks.
+Immutable results distinguish failures from blocked dependencies and preserve
+successfully parsed values when a business check fails.
+
+Policies are explicit local configuration, not a universal music knowledge base.
+Unknown composer catalogue systems and ambiguous performer types are reported,
+not guessed. No audio tags are modified.
 
 ## Getting Started
 
@@ -55,9 +71,31 @@ Mutagen does not recognize are skipped and counted. Existing snapshots are not
 overwritten unless you pass `--force`. Snapshots may contain personal metadata and
 are ignored by Git by default.
 
-`scan --source` currently reports basic counts from a snapshot; tag-quality analysis
-and direct directory scanning are not implemented yet. Snapshot format version 1
-can be read later without accessing the original audio files.
+`scan --source` preserves the basic snapshot count mode. Enable track and album
+auditing explicitly:
+
+```bash
+uv run tag-muse scan --source library-tags.jsonl.gz --audit
+uv run tag-muse scan --source library-tags.jsonl.gz --audit --json --details
+uv run tag-muse scan --source library-tags.jsonl.gz --audit --config local_rules.py
+```
+
+Text output limits diagnostics to 20 lines by default (`--max-diagnostics N`). JSON
+contains all diagnostics, album expectations and check states; `--details` also
+includes parsed track results. JSON output contains no progress display. Exit codes
+are 0 for no failed/blocked track or album results, 1 for audit issues, and 2 for
+invalid arguments, configuration values or snapshot input. Arbitrary bugs in user
+Python functions are not converted into metadata failures.
+
+Albums are grouped by snapshot path, never by the tag being verified. The default
+`--album-scope disc-directories` folds `CD 1`/`Disc 1` subdirectories and directory
+suffixes such as ` (CD 1)`; `--album-scope directory` keeps parent directories
+separate. Choose a scope matching the library layout. A `--config` file must define
+`policy = Policy(...)` from `tag_muse.classical`; it executes **trusted local Python
+code**. See [requirements.md](requirements.md) for configuration examples and limits.
+
+Direct directory scanning and `suggest` remain placeholders. Export a snapshot
+first; version 1 can be audited without accessing the original audio files.
 Both export and snapshot reading show processed files and files per second using
 Rich. Export also shows a percentage and remaining time after counting files;
 snapshot reading has no known total, so it shows an indeterminate progress bar.

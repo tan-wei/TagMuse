@@ -1,0 +1,885 @@
+mapping mp4 {
+   map title <- "©nam"
+      parse single
+   map composer <- "©wrt"
+      parse single
+   map album <- "©alb"
+      parse single
+   map grouping <- "©grp"
+      parse single
+   map performers <- "©ART"
+      parse split "," trim " "
+   map recording_year <- "©day"
+      parse single
+   map track_number <- "trkn"[0][0]
+   map disc_number <- "disk"[0][0]
+   map disc_total <- "disk"[0][1]
+}
+
+mapping id3v2 {
+   map title <- "TIT2"
+      parse single
+   map composer <- "TCOM"
+      parse single
+}
+
+field title: text required {
+   nonempty
+}
+
+field composer: text required {
+   nonempty
+}
+
+field album: text optional
+field grouping: text optional
+field performers: list<text> optional
+field recording_year: text optional
+field track_number: integer optional
+field disc_number: integer optional
+field disc_total: integer optional
+
+catalogue_mapping composer_catalogues {
+   "Johann Sebastian Bach (1685 - 1750)" => ["BWV "]
+   "Wolfgang Amadeus Mozart (1756 - 1791)" => ["K.", "K⁶.", "Op."]
+   "Antonio Lucio Vivaldi (1678 - 1741)" => ["Op.", "RV "]
+   "Joseph Haydn (1732 - 1809)" => ["Hob.", "Op."]
+   "Franz Liszt (1811- 1886)" => ["S.", "R.", "LW."]
+   "Achille-Claude Debussy (1862 - 1918)" => ["L.", "L²."]
+   "Franz Danzi (1763 - 1826)" => ["Op.", "P."]
+   "Franz Peter Schubert (1797 - 1828)" => ["Op.", "D."]
+   "Johannes Brahms (1833 - 1897)" => ["Op."]
+}
+
+const surname_particles = ["van", "von", "de", "da", "del", "di", "van der"]
+
+value_mapping composer_name_exceptions {
+   "Jakob Ludwig Felix Mendelssohn-Bartholdy" => "Felix Mendelssohn"
+}
+
+fn abbreviate_composer(family: text, given_names: list<text>) -> text {
+   match count(given_names) {
+      0 => {
+         return family
+      }
+
+      fallback => {
+         let initials = [initial(name) for name in given_names]
+         return family + " " + join(initials, "")
+      }
+   }
+}
+
+fn composer_track_prefix(family: text, given_names: list<text>, distinguish: boolean) -> text {
+   match distinguish {
+      true => {
+         let initials = [initial(name) for name in given_names]
+         return join(initials, ".") + "." + family
+      }
+
+      false => {
+         return family
+      }
+   }
+}
+
+const tonalities = [
+   "C Major", "C Minor", "C-flat Major", "C-flat Minor", "C-sharp Major", "C-sharp Minor",
+   "D Major", "D Minor", "D-flat Major", "D-flat Minor", "D-sharp Major", "D-sharp Minor",
+   "E Major", "E Minor", "E-flat Major", "E-flat Minor", "E-sharp Major", "E-sharp Minor",
+   "F Major", "F Minor", "F-flat Major", "F-flat Minor", "F-sharp Major", "F-sharp Minor",
+   "G Major", "G Minor", "G-flat Major", "G-flat Minor", "G-sharp Major", "G-sharp Minor",
+   "A Major", "A Minor", "A-flat Major", "A-flat Minor", "A-sharp Major", "A-sharp Minor",
+   "B Major", "B Minor", "B-flat Major", "B-flat Minor", "B-sharp Major", "B-sharp Minor"
+]
+
+rule composer_name_parse on track {
+   match composer as name_info {
+      name " (" lifespan ")" when lifespan matches /[0-9]{4} *- *[0-9]{4}/ => {
+         emit {
+            name = name
+         }
+      }
+
+      name when not contains(name, "(") and not contains(name, ")") => {
+         emit {
+            name = name
+         }
+      }
+   }
+}
+
+rule composer_name_parts on track {
+   let original = checked(results.composer_name_parse.name_info).name
+   let name = lookup_or(composer_name_exceptions, original, original)
+
+   match name as name_info {
+      given " " particle " " family
+         when particle in surname_particles and not contains(family, " ") => {
+         emit {
+            family = particle + " " + family
+            given_names = split(given, " ")
+         }
+      }
+
+      given " " family when not contains(family, " ") => {
+         emit {
+            family = family
+            given_names = split(given, " ")
+         }
+      }
+
+      name when not contains(name, " ") => {
+         emit {
+            family = name
+            given_names = []
+         }
+      }
+   }
+}
+
+rule composer_name_format on track {
+   let parts = checked(results.composer_name_parts.name_info)
+
+   match parts.family as name_info {
+      family => {
+         emit {
+            family = family
+            given_names = parts.given_names
+            album_name = abbreviate_composer(family, parts.given_names)
+         }
+      }
+   }
+}
+
+rule title_parse on track {
+   match title as title_info {
+      work " - " number:integer ". " movement => {
+         assert work != ""
+         assert number >= 1
+         assert movement != ""
+
+         emit {
+            display_title = title
+            has_movement = true
+            work_name = work
+            movement_number = number
+            movement_title = movement
+         }
+      }
+
+      work ", " catalogues " - " movement
+         when work matches /(?:(?! - ).)+/
+         and catalogue_matches(catalogues, composer_catalogues, composer) => {
+         assert movement != ""
+
+         emit {
+            display_title = title
+            has_movement = true
+            work_name = work + ", " + catalogues
+            movement_title = movement
+         }
+      }
+
+      fallback => {
+         emit {
+            display_title = title
+            has_movement = false
+         }
+      }
+   }
+}
+
+rule composer_prefix_parse on track {
+   let names = checked(results.composer_name_format.name_info)
+
+   match checked(results.title_parse.title_info).work_name as work_info {
+      label ": " work
+         when label == composer_track_prefix(names.family, names.given_names, false)
+         or label == composer_track_prefix(names.family, names.given_names, true) => {
+         assert work != ""
+
+         emit {
+            composer_label = label
+            composer_labels = [label]
+            work_body = work
+         }
+      }
+
+      fallback => {
+         emit {
+            composer_labels = []
+            work_body = results.title_parse.title_info.work_name
+         }
+      }
+   }
+}
+
+rule catalogue_parse on track {
+   match checked(results.composer_prefix_parse.work_info).work_body as work_info {
+      work ", " catalogues
+         when catalogue_matches(catalogues, composer_catalogues, composer) => {
+         let catalogue_numbers = split(catalogues, "; ")
+
+         assert work != ""
+
+         emit {
+            work_body = work
+            catalogue_text = catalogues
+            catalogue_numbers = catalogue_numbers
+         }
+      }
+
+      fallback => {
+         emit {
+            work_body = results.composer_prefix_parse.work_info.work_body
+         }
+      }
+   }
+}
+
+rule work_annotation_parse on track {
+   match checked(results.catalogue_parse.work_info).work_body as work_info {
+      work " [excerpts]" => {
+         emit {
+            work_body = work
+            edition_key = results.catalogue_parse.work_info.work_body
+            is_excerpt = true
+         }
+      }
+
+      work " (librettist: " author ")" => {
+         assert work != ""
+         assert author != ""
+
+         emit {
+            work_body = work
+            edition_key = results.catalogue_parse.work_info.work_body
+            text_author = author
+            is_excerpt = false
+         }
+      }
+
+      work " (arranged from " source_work " by " arranger ")" => {
+         assert source_work != ""
+         assert arranger != ""
+
+         emit {
+            work_body = work
+            edition_key = results.catalogue_parse.work_info.work_body
+            arrangement_source = source_work
+            arranger = arranger
+            is_excerpt = false
+         }
+      }
+
+      work " (arranged after " source_work " by " arranger ")" => {
+         assert source_work != ""
+         assert arranger != ""
+
+         emit {
+            work_body = work
+            edition_key = results.catalogue_parse.work_info.work_body
+            arrangement_source = source_work
+            arranger = arranger
+            is_excerpt = false
+         }
+      }
+
+      work " (" version " version)" when version in ["first", "second", "1723"] => {
+         emit {
+            work_body = work
+            edition_key = results.catalogue_parse.work_info.work_body
+            version = version
+            is_excerpt = false
+         }
+      }
+
+      fallback => {
+         emit {
+            work_body = results.catalogue_parse.work_info.work_body
+            edition_key = results.catalogue_parse.work_info.work_body
+            is_excerpt = false
+         }
+      }
+   }
+}
+
+rule tonality_parse on track {
+   match checked(results.work_annotation_parse.work_info).work_body as work_info {
+      work " in " key " '" nickname "'" when key in tonalities => {
+         assert work != ""
+         assert nickname != ""
+
+         emit {
+            work_body = work
+            tonality = key
+            nickname = nickname
+         }
+      }
+
+      work " in " key when key in tonalities => {
+         assert work != ""
+
+         emit {
+            work_body = work
+            tonality = key
+         }
+      }
+
+      fallback => {
+         emit {
+            work_body = results.work_annotation_parse.work_info.work_body
+         }
+      }
+   }
+}
+
+rule instrumentation_parse on track {
+   match checked(results.tonality_parse.work_info).work_body as work_info {
+      work " for " ensemble => {
+         assert work != ""
+         assert ensemble != ""
+
+         emit {
+            work_name = work
+            instrumentation = ensemble
+         }
+      }
+
+      fallback => {
+         emit {
+            work_name = results.tonality_parse.work_info.work_body
+         }
+      }
+   }
+}
+
+const max_named_composers = 3
+const max_listed_works = 6
+const various_composers_label = "Various Artists"
+
+fn performer_album_name(name: text, album_performers: list<text>) -> text {
+   let identity = performer_name(name, surname_particles)
+
+   match identity.kind {
+      "person" => {
+         let same_family = distinct([
+            candidate
+            for candidate in album_performers
+            if performer_name(candidate, surname_particles).kind == "person"
+         ])
+         let namesakes = [
+            candidate
+            for candidate in same_family
+            if performer_name(candidate, surname_particles).family == identity.family
+         ]
+
+         match count(namesakes) {
+            1 => {
+               return identity.family
+            }
+
+            fallback => {
+               let initials = [initial(given) for given in identity.given_names]
+               return join(initials, ".") + "." + identity.family
+            }
+         }
+      }
+
+      "ensemble" => {
+         return name
+      }
+
+      "unknown" => {
+         return name
+      }
+   }
+}
+
+value_mapping family_count_names {
+   "piano_sonata" => "Piano Sonatas"
+   "quintet" => "Quintets"
+   "clarinet_quintet" => "Clarinet Quintets"
+   "string_quartet" => "String Quartets"
+}
+
+value_mapping family_group_categories {
+   "piano_sonata" => "Sonata"
+   "quintet" => "Quintet"
+   "clarinet_quintet" => "Clarinet Quintet"
+   "string_quartet" => "String Quartet"
+}
+
+rule work_family_parse on track {
+   match checked(results.tonality_parse.work_info).work_body as family_info {
+      "Piano Sonata No." number:integer => {
+         assert number >= 1
+         emit {
+            family = "piano_sonata"
+         }
+      }
+
+      "Quintet for " ensemble => {
+         assert ensemble != ""
+         emit {
+            family = "quintet"
+         }
+      }
+
+      "Clarinet Quintet" => {
+         emit {
+            family = "clarinet_quintet"
+         }
+      }
+
+      "String Quartet No." number:integer => {
+         assert number >= 1
+         emit {
+            family = "string_quartet"
+         }
+      }
+
+      fallback => {
+         emit {
+            family = "unclassified"
+         }
+      }
+   }
+}
+
+rule album_work_label on track {
+   let name = checked(results.tonality_parse.work_info).work_body
+
+   match checked(results.work_annotation_parse.work_info).edition_key as label_info {
+      original when present(results.work_annotation_parse.work_info.version) => {
+         emit {
+            text = name + " (" + results.work_annotation_parse.work_info.version + " version)"
+         }
+      }
+
+      original when present(results.work_annotation_parse.work_info.arranger) => {
+         emit {
+            text = name + " (arranged from " + results.work_annotation_parse.work_info.arrangement_source + " by " + results.work_annotation_parse.work_info.arranger + ")"
+         }
+      }
+
+      fallback => {
+         emit {
+            text = name
+         }
+      }
+   }
+}
+
+rule group_relation_check on track {
+   match grouping as group_info {
+      category " (" ensemble ")"
+         when not contains(category, "(") and not contains(category, ")") => {
+         emit {
+            category = category
+            instrumentation = ensemble
+         }
+      }
+
+      fallback => {
+         emit {
+            category = grouping
+         }
+      }
+   }
+
+   when checked(results.work_family_parse.family_info).family != "unclassified" {
+      assert group_info.category == lookup(
+         family_group_categories,
+         results.work_family_parse.family_info.family
+      )
+   }
+}
+
+value_mapping scoring_kinds {
+   "Piano" => "instrument"
+   "Fortepiano" => "instrument"
+   "Harpsichord" => "instrument"
+   "Clavichord" => "instrument"
+   "Organ" => "instrument"
+   "Violin" => "instrument"
+   "Viola" => "instrument"
+   "Cello" => "instrument"
+   "Double Bass" => "instrument"
+   "Viol" => "instrument"
+   "Flute" => "instrument"
+   "Recorder" => "instrument"
+   "Oboe" => "instrument"
+   "Clarinet" => "instrument"
+   "Bassoon" => "instrument"
+   "Horn" => "instrument"
+   "Trumpet" => "instrument"
+   "Trombone" => "instrument"
+   "Harp" => "instrument"
+   "Guitar" => "instrument"
+   "Lute" => "instrument"
+   "Voice" => "voice"
+   "Soprano" => "voice"
+   "Mezzo-Soprano" => "voice"
+   "Alto" => "voice"
+   "Contralto" => "voice"
+   "Tenor" => "voice"
+   "Baritone" => "voice"
+   "Bass" => "voice"
+   "Narrator" => "voice"
+   "Orchestra" => "collective"
+   "String Orchestra" => "collective"
+   "Strings" => "collective"
+   "Choir" => "collective"
+   "Chorus" => "collective"
+   "Mixed Chorus" => "collective"
+   "Male Chorus" => "collective"
+   "Female Chorus" => "collective"
+   "Basso Continuo" => "collective"
+   "Continuo" => "collective"
+}
+
+value_mapping scoring_aliases {
+   "Pianos" => "Piano"
+   "Fortepianos" => "Fortepiano"
+   "Harpsichords" => "Harpsichord"
+   "Organs" => "Organ"
+   "Violins" => "Violin"
+   "Violas" => "Viola"
+   "Cellos" => "Cello"
+   "Double Basses" => "Double Bass"
+   "Viols" => "Viol"
+   "Flutes" => "Flute"
+   "Recorders" => "Recorder"
+   "Oboes" => "Oboe"
+   "Clarinets" => "Clarinet"
+   "Bassoons" => "Bassoon"
+   "Horns" => "Horn"
+   "Trumpets" => "Trumpet"
+   "Trombones" => "Trombone"
+   "Harps" => "Harp"
+   "Guitars" => "Guitar"
+   "Lutes" => "Lute"
+   "Voices" => "Voice"
+   "Sopranos" => "Soprano"
+   "Altos" => "Alto"
+   "Tenors" => "Tenor"
+   "Baritones" => "Baritone"
+   "Basses" => "Bass"
+   "Choirs" => "Choir"
+   "Choruses" => "Chorus"
+   "Mixed Choruses" => "Mixed Chorus"
+   "Male Choruses" => "Male Chorus"
+   "Female Choruses" => "Female Chorus"
+   "Mezzo-soprano" => "Mezzo-Soprano"
+}
+
+const choir_atoms = ["Choir", "Chorus", "Mixed Chorus", "Male Chorus", "Female Chorus"]
+const keyboard_atoms = ["Piano", "Fortepiano", "Harpsichord", "Organ"]
+const allow_instrumental_ensemble_credit = true
+
+fn canonical_scoring_atom(atom: text) -> text {
+   let canonical = lookup_or(scoring_aliases, atom, atom)
+   assert canonical in scoring_kinds
+   return canonical
+}
+
+fn parse_scoring_term(term: text) -> list<text> {
+   match term {
+      base " (" voices ")"
+         when not contains(base, "(") and not contains(base, ")") => {
+         let choirs = parse_scoring_term(base)
+         assert voices matches /[SATB]+(?: and [SATB]+)*/
+         assert count(choirs) == count(split(voices, " and "))
+         each choir in choirs {
+            assert choir in choir_atoms
+         }
+         return choirs
+      }
+
+      keyboard " Four Hands" when keyboard in keyboard_atoms => {
+         return repeat(keyboard, 2)
+      }
+
+      quantity:integer " " atom => {
+         assert quantity >= 1
+         return repeat(canonical_scoring_atom(atom), quantity)
+      }
+
+      atom => {
+         return [canonical_scoring_atom(atom)]
+      }
+   }
+}
+
+rule group_scoring_parse on track {
+   let group = checked(results.group_relation_check.group_info)
+   let terms = split_top_level(
+      group.instrumentation,
+      [", and ", ", ", " and "],
+      "(", ")"
+   )
+
+   match flatten([parse_scoring_term(term) for term in terms]) as scoring_info {
+      units => {
+         assert count(units) >= 1
+         emit {
+            units = units
+            instruments = [unit for unit in units if lookup(scoring_kinds, unit) == "instrument"]
+            voices = [unit for unit in units if lookup(scoring_kinds, unit) == "voice"]
+            collectives = [unit for unit in units if lookup(scoring_kinds, unit) == "collective"]
+         }
+      }
+   }
+}
+
+rule performer_group_check on track {
+   let scoring = checked(results.group_scoring_parse.scoring_info)
+
+   each performer in performers {
+      assert performer != ""
+   }
+
+   let individuals = count(scoring.instruments) + count(scoring.voices)
+   let individual_layouts = [
+      -1
+      for conductors in range(0, count(scoring.collectives) + 1)
+      if individuals + conductors == count(performers)
+   ]
+   let ensemble_layouts = [
+      position
+      for position in range(0, count(scoring.voices) + 1)
+      if allow_instrumental_ensemble_credit
+      and count(scoring.instruments) >= 2
+      and count(scoring.collectives) == 0
+      and count(scoring.voices) + 1 == count(performers)
+   ]
+   let layouts = distinct(individual_layouts + ensemble_layouts)
+   assert count(layouts) == 1
+
+   match only(layouts) as performer_info {
+      -1 => {
+         emit {
+            names = performers
+            kinds = repeat("person", count(performers))
+            layout = "individuals_and_optional_conductors"
+         }
+      }
+
+      ensemble_position => {
+         emit {
+            names = performers
+            kinds = repeat("person", ensemble_position) + ["ensemble"] + repeat("person", count(performers) - ensemble_position - 1)
+            layout = "one_instrumental_ensemble_and_individual_voices"
+         }
+      }
+   }
+}
+
+rule track_check on track {
+   let title = checked(results.title_parse.title_info)
+   let names = checked(results.composer_name_format.name_info)
+   let catalogue = checked(results.catalogue_parse.work_info)
+   let annotation = checked(results.work_annotation_parse.work_info)
+   let family = checked(results.work_family_parse.family_info)
+   let label = checked(results.album_work_label.label_info)
+   let group = checked(results.group_relation_check.group_info)
+   let artists = checked(results.performer_group_check.performer_info)
+
+   match annotation.edition_key as track_info {
+      edition => {
+         assert album != ""
+         assert group.category != ""
+         assert count(artists.names) == count(artists.kinds)
+         assert recording_year matches /[0-9]{4}/
+         assert track_number >= 1
+         assert disc_number >= 1
+         assert disc_total >= 1
+         assert disc_number <= disc_total
+
+         emit {
+            composer = composer
+            composer_album_name = names.album_name
+            composer_family = names.family
+            composer_given_names = names.given_names
+            composer_prefixes = results.composer_prefix_parse.work_info.composer_labels
+            catalogue_text = catalogue.catalogue_text
+            edition_key = edition
+            work_label = label.text
+            family = family.family
+            is_excerpt = annotation.is_excerpt
+            performers = artists.names
+            performer_kinds = artists.kinds
+            performer_layout = artists.layout
+            recording_year = recording_year
+            track_number = track_number
+            disc_number = disc_number
+            disc_total = disc_total
+            album = album
+         }
+      }
+   }
+}
+
+rule album_inputs on album {
+   match [checked(track.results.track_check.track_info) for track in members] as input_info {
+      tracks => {
+         assert count(tracks) >= 1
+         emit {
+            tracks = sort_by(tracks, track => track.disc_number, track => track.track_number)
+         }
+      }
+   }
+}
+
+rule movement_continuity_check on album {
+   let ready = checked(results.album_inputs.input_info)
+   let ordered = sort_by(members, track => track.disc_number, track => track.track_number)
+   assert count(ready.tracks) == count(ordered)
+
+   let works = group_by(
+      ordered,
+      track => track.composer,
+      track => track.results.catalogue_parse.work_info.catalogue_text,
+      track => track.results.work_annotation_parse.work_info.edition_key
+   )
+
+   each work in works {
+      let movement_numbers = [
+         track.results.title_parse.title_info.movement_number
+         for track in work.members
+      ]
+      let is_excerpt = only(distinct([
+         track.results.work_annotation_parse.work_info.is_excerpt
+         for track in work.members
+      ]))
+
+      assert count(movement_numbers) >= 1
+      assert count(distinct(movement_numbers)) == count(movement_numbers)
+
+      when is_excerpt == false {
+         assert movement_numbers == range(1, count(movement_numbers) + 1)
+      }
+   }
+}
+
+rule album_program on album {
+   let ordered = checked(results.album_inputs.input_info).tracks
+   let composers = distinct([track.composer for track in ordered])
+   let works = group_by(
+      ordered,
+      track => track.composer,
+      track => track.catalogue_text,
+      track => track.edition_key
+   )
+   let families = distinct([track.family for track in ordered])
+
+   match count(composers) as program_info {
+      composer_count
+         when composer_count > max_named_composers
+         and count(works) > max_listed_works
+         and count(families) == 1
+         and families != ["unclassified"] => {
+         emit {
+            text = various_composers_label + ": " + format_integer(count(works)) + " " + lookup(family_count_names, only(families))
+         }
+      }
+
+      composer_count when composer_count > max_named_composers => {
+         let labels = [
+            only(distinct([track.work_label for track in work.members]))
+            for work in works
+         ]
+         emit {
+            text = various_composers_label + ": " + join(labels, "; ")
+         }
+      }
+
+      1 when count(works) > max_listed_works and count(families) == 1 and families != ["unclassified"] => {
+         emit {
+            text = only(distinct([track.composer_album_name for track in ordered])) + ": " + format_integer(count(works)) + " " + lookup(family_count_names, only(families))
+         }
+      }
+
+      fallback => {
+         let sections = [
+            only(distinct([
+               track.composer_album_name for track in composer_group.members
+            ])) + ": " + join([
+               only(distinct([track.work_label for track in work.members]))
+               for work in group_by(
+                  composer_group.members,
+                  track => track.catalogue_text,
+                  track => track.edition_key
+               )
+            ], "; ")
+            for composer_group in group_by(ordered, track => track.composer)
+         ]
+         emit {
+            text = join(sections, "; ")
+         }
+      }
+   }
+}
+
+rule composer_prefix_context_check on album {
+   let tracks = checked(results.album_inputs.input_info).tracks
+   let composers = distinct([track.composer for track in tracks])
+
+   each family in group_by(tracks, track => track.composer_family) {
+      let family_composers = distinct([track.composer for track in family.members])
+      let distinguish = count(family_composers) > 1
+      let expected_prefixes = distinct([
+         composer_track_prefix(track.composer_family, track.composer_given_names, distinguish)
+         for track in family.members
+      ])
+
+      assert count(expected_prefixes) == count(family_composers)
+
+      each track in family.members {
+         let expected = composer_track_prefix(
+            track.composer_family,
+            track.composer_given_names,
+            distinguish
+         )
+
+         when count(composers) > 1 {
+            assert count(track.composer_prefixes) == 1
+         }
+         when count(track.composer_prefixes) == 1 {
+            assert only(track.composer_prefixes) == expected
+         }
+      }
+   }
+}
+
+rule album_name_check on album {
+   let ordered = checked(results.album_inputs.input_info).tracks
+   let performers = distinct(flatten([track.performers for track in ordered]))
+   let performer_names = [
+      performer_album_name(performer, performers) for performer in performers
+   ]
+   let performer_text = join(performer_names, ", ")
+   let years = sort_by(distinct([track.recording_year for track in ordered]), year => year)
+   let year_text = join(years, ", ")
+   let total_discs = only(distinct([track.disc_total for track in ordered]))
+   let expected_base = checked(results.album_program.program_info).text + " - " + performer_text + " (" + year_text + ")"
+
+   assert count(performers) >= 1
+   assert count(distinct(performer_names)) == count(performers)
+   assert count(distinct([track.disc_number for track in ordered])) == total_discs
+
+   each track in ordered {
+      match total_discs {
+         1 => {
+            assert track.album == expected_base
+         }
+
+         fallback => {
+            assert total_discs >= 2
+            assert track.album == expected_base + " (CD " + format_integer(track.disc_number) + ")"
+         }
+      }
+   }
+}
