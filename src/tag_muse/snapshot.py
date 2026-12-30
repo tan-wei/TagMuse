@@ -58,17 +58,26 @@ def export_tags(
     os.close(descriptor)
     temp_path = Path(temp_name)
 
-    def files() -> Iterator[Path]:
-        for path in library.rglob("*"):
-            if path.is_file() and path.resolve() not in (output, temp_path):
-                yield path
+    excluded = {output, temp_path}
+
+    def iter_files() -> Iterator[Path]:
+        for dirpath, _, filenames in os.walk(library):
+            directory = Path(dirpath)
+            for name in filenames:
+                path = directory / name
+                if path not in excluded:
+                    yield path
 
     try:
+        file_iterable: Iterator[Path] | list[Path]
         if on_total is not None:
-            on_total(sum(1 for _ in files()))
+            file_iterable = list(iter_files())
+            on_total(len(file_iterable))
+        else:
+            file_iterable = iter_files()
         with gzip.open(temp_path, "wt", encoding="utf-8") as stream:
             stream.write(json.dumps(HEADER) + "\n")
-            for path in files():
+            for path in file_iterable:
                 counts["files"] += 1
                 record: dict[str, Any] = {
                     "type": "track",
