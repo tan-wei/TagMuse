@@ -15,8 +15,17 @@ from tag_muse.scoring import (
     PartKind,
     PerformerKind,
     ScoringError,
+    ScoringPart,
     parse_instrumentation,
 )
+
+_IDENTITY_PARENS = re.compile(r"(.+) \((.*)\)")
+_MEDIUM_PATTERN = re.compile(r"(.+?) (?:Works|Music|Pieces)", re.IGNORECASE)
+_GROUPING_INSTRUMENT = re.compile(r"\s*[^()]+\(([^()]+)\)\s*")
+_HAS_DIGIT = re.compile(r"[0-9]")
+_KEY_PATTERN = re.compile(r"(.*) in ([A-G](?:-flat|-sharp)? (?:Major|Minor))(?: '([^']+)')?")
+_QUOTED_PATTERN = re.compile(r"(.*) '([^']+)'")
+_GROUP_PATTERN = re.compile(r"([^()]+) \((.+)\)")
 
 
 @dataclass(frozen=True)
@@ -56,7 +65,7 @@ def split_identity(identity: str) -> tuple[str, str]:
     name, which has no lifespan to separate. Both are the same shape here, with
     an empty lifespan standing for "none written".
     """
-    match = re.fullmatch(r"(.+) \((.*)\)", identity)
+    match = _IDENTITY_PARENS.fullmatch(identity)
     return (match[1], match[2]) if match is not None else (identity, "")
 
 
@@ -996,7 +1005,7 @@ class Policy:
         for identity in (*self.catalogues, *self.composer_abbreviations):
             if identity in self.non_person_composers:
                 continue
-            match = re.fullmatch(r"(.+) \((.*)\)", identity)
+            match = _IDENTITY_PARENS.fullmatch(identity)
             if match is None:
                 raise ValueError(f"Configured composer {identity!r} must carry a lifespan.")
             try:
@@ -1038,6 +1047,73 @@ class Policy:
                 "distinguishing abbreviation in composer_abbreviations."
             )
 
+    @cached_property
+    def _non_music_patterns(self) -> tuple[re.Pattern[str], ...]:
+        return tuple(re.compile(pattern, re.IGNORECASE) for pattern in self.non_music_titles)
+
+    @cached_property
+    def _ensemble_patterns(self) -> tuple[re.Pattern[str], ...]:
+        return tuple(re.compile(pattern) for pattern in self.ensemble_name_patterns)
+
+    @cached_property
+    def _sorted_surname_particles(self) -> tuple[list[str], ...]:
+        return tuple(
+            particle.split(" ")
+            for particle in sorted(
+                self.surname_particles, key=lambda item: len(item.split()), reverse=True
+            )
+        )
+
+    @cached_property
+    def _italian_plural_forms(self) -> frozenset[str]:
+        forms: set[str] = set()
+        for singular in self.italian_plurals:
+            candidate = self._italian_singular(singular)
+            if candidate is not None:
+                forms.add(candidate.lower())
+        return frozenset(forms)
+
+    @cached_property
+    def _type_plurals_cache(self) -> dict[str, tuple[str, ...]]:
+        return {}
+
+    @cached_property
+    def _refused_medium_terms(self) -> frozenset[str]:
+        return frozenset(term.lower() for term in self.medium_terms_refused)
+
+    @cached_property
+    def _medium_scopes_lower(self) -> Mapping[str, frozenset[str]]:
+        return MappingProxyType(
+            {declared.lower(): instruments for declared, instruments in self.medium_scopes.items()}
+        )
+
+    @cached_property
+    def _scoring_cache(self) -> dict[str, tuple[ScoringPart, ...] | ScoringError]:
+        return {}
+
+    def is_ensemble_name(self, name: str) -> bool:
+        return any(pattern.search(name) is not None for pattern in self._ensemble_patterns)
+
+    def parse_scoring(self, instrumentation: str) -> tuple[ScoringPart, ...]:
+        cached = self._scoring_cache.get(instrumentation)
+        if cached is not None:
+            if isinstance(cached, ScoringError):
+                raise cached
+            return cached
+        try:
+            parts = parse_instrumentation(
+                instrumentation,
+                kinds=self.scoring_kinds,
+                aliases=self.scoring_aliases,
+                keyboard_atoms=self.keyboard_atoms,
+                choir_atoms=self.choir_atoms,
+            )
+        except ScoringError as error:
+            self._scoring_cache[instrumentation] = error
+            raise
+        self._scoring_cache[instrumentation] = parts
+        return parts
+
     def is_non_music_title(self, title: str) -> bool:
         """Whether a track title names something other than a musical work.
 
@@ -1047,7 +1123,7 @@ class Policy:
         and expected-name derivation leave it out.
         """
         stripped = title.strip()
-        return any(re.match(pattern, stripped, re.I) for pattern in self.non_music_titles)
+        return any(pattern.match(stripped) is not None for pattern in self._non_music_patterns)
 
     def composer_label(self, person: Person) -> str:
         """Display abbreviation for a composer used in album/program names.
@@ -1132,6 +1208,9 @@ class Policy:
         """
         if not type_name:
             return ()
+        cached = self._type_plurals_cache.get(type_name)
+        if cached is not None:
+            return cached
         parts = type_name.split(" and ") if " and " in type_name else [type_name]
         english = " and ".join(self._plural_word(part) for part in parts)
         forms = [english]
@@ -1140,7 +1219,9 @@ class Policy:
             italian = " and ".join(italian_parts)  # type: ignore[arg-type]
             if italian not in forms:
                 forms.append(italian)
-        return tuple(forms)
+        result = tuple(forms)
+        self._type_plurals_cache[type_name] = result
+        return result
 
     def _is_plural(self, word: str) -> bool:
         """Whether a word already looks like a plural this module produces.
@@ -1153,10 +1234,8 @@ class Policy:
         """
         lowered = word.lower()
         # The Italian plural of a declared word: Concerti, Intermezzi, Sonate.
-        for singular in self.italian_plurals:
-            candidate = self._italian_singular(singular)
-            if candidate is not None and candidate.lower() == lowered:
-                return True
+        if lowered in self._italian_plural_forms:
+            return True
         # English plurals of a type: -s, -es, -ies. A word that is itself a
         # declared singular is not a plural, however it ends.
         if lowered in self.italian_plurals or lowered in self.plural_loanwords:
@@ -1271,14 +1350,7 @@ class Policy:
         medium = self._medium_of(name)
         if medium is None:
             return False
-        scope = next(
-            (
-                instruments
-                for declared, instruments in self.medium_scopes.items()
-                if declared.lower() == medium.lower()
-            ),
-            None,
-        )
+        scope = self._medium_scopes_lower.get(medium.lower())
         if scope is None or not groupings:
             return False
         matched = 0
@@ -1300,17 +1372,17 @@ class Policy:
         is not a medium term, and a term naming a range of media is refused
         here rather than left to fail the per-work check for a vaguer reason.
         """
-        match = re.fullmatch(r"(.+?) (?:Works|Music|Pieces)", name.strip(), re.IGNORECASE)
+        match = _MEDIUM_PATTERN.fullmatch(name.strip())
         if match is None:
             return None
         medium = match[1].strip()
-        if medium.lower() in {term.lower() for term in self.medium_terms_refused}:
+        if medium.lower() in self._refused_medium_terms:
             return None
         return medium
 
     def _grouping_instrument(self, grouping: str) -> str | None:
         """The instrumentation a grouping names, or None when it names none."""
-        match = re.fullmatch(r"\s*[^()]+\(([^()]+)\)\s*", grouping)
+        match = _GROUPING_INSTRUMENT.fullmatch(grouping)
         return match[1].strip() if match is not None else None
 
     def _covers(self, scope: frozenset[str], instrumentation: str) -> bool:
@@ -1330,13 +1402,7 @@ class Policy:
         if instrumentation in scope:
             return True
         try:
-            parts = parse_instrumentation(
-                instrumentation,
-                kinds=self.scoring_kinds,
-                aliases=self.scoring_aliases,
-                keyboard_atoms=self.keyboard_atoms,
-                choir_atoms=self.choir_atoms,
-            )
+            parts = self.parse_scoring(instrumentation)
         except ScoringError:
             # A grouping the parser refuses names no medium that can be checked,
             # so nothing is claimed about it and the term is not accepted.
@@ -1535,7 +1601,7 @@ def _check_annotation(text: str, original: str) -> None:
     malformed date, and reporting it as a broken lifespan would send the reader
     looking for a year that was never there.
     """
-    if re.search(r"[0-9]", text):
+    if _HAS_DIGIT.search(text):
         parse_lifespan(text)
         return
     raise ParseError("unsupported_person_name", f"Unsupported name annotation: {original!r}")
@@ -1559,10 +1625,7 @@ def _person(identity: str, name: str, policy: Policy) -> Person:
         raise ParseError("invalid_person_name", "Missing name after title.")
     # Longest particle first, so "van der" is preferred over "van" and the family
     # of "Vincent van der Roost" is "van der Roost" rather than "der Roost".
-    for particle in sorted(
-        policy.surname_particles, key=lambda item: len(item.split()), reverse=True
-    ):
-        parts = particle.split(" ")
+    for parts in policy._sorted_surname_particles:
         if len(words) > len(parts) and words[-len(parts) - 1 : -1] == parts:
             return Person(
                 identity, " ".join(words[-len(parts) - 1 :]), tuple(words[: -len(parts) - 1])
@@ -1605,7 +1668,7 @@ def parse_person(name: str, policy: Policy) -> Person:
     if sentinel is not None:
         return sentinel
     _reject_stray_whitespace(name)
-    lifespan = re.fullmatch(r"(.+) \((.*)\)", name)
+    lifespan = _IDENTITY_PARENS.fullmatch(name)
     if lifespan is not None:
         _check_annotation(lifespan[2], name)
         return _person(name, lifespan[1], policy)
@@ -1626,7 +1689,7 @@ def parse_composer(name: str, policy: Policy) -> Person:
     if sentinel is not None:
         return sentinel
     _reject_stray_whitespace(name)
-    lifespan = re.fullmatch(r"(.+) \((.*)\)", name)
+    lifespan = _IDENTITY_PARENS.fullmatch(name)
     if lifespan is None:
         if "(" in name or ")" in name:
             raise ParseError("unsupported_person_name", f"Unsupported name annotation: {name!r}")
@@ -2239,10 +2302,10 @@ def parse_work(title: Title, composer: Person, policy: Policy) -> Work:
                 if catalogues:
                     break
     tonality = nickname = None
-    key = re.fullmatch(r"(.*) in ([A-G](?:-flat|-sharp)? (?:Major|Minor))(?: '([^']+)')?", body)
+    key = _KEY_PATTERN.fullmatch(body)
     if key:
         body, tonality, nickname = key.groups()
-    quoted = re.fullmatch(r"(.*) '([^']+)'", body)
+    quoted = _QUOTED_PATTERN.fullmatch(body)
     if quoted:
         body, nickname = quoted.groups()
     label = body
@@ -2331,7 +2394,7 @@ def parse_work(title: Title, composer: Person, policy: Policy) -> Work:
 
 
 def parse_group(text: str) -> tuple[str, str]:
-    match = re.fullmatch(r"([^()]+) \((.+)\)", text)
+    match = _GROUP_PATTERN.fullmatch(text)
     if match is None:
         top_level_positions(text, ", ")  # side-effect: raises unbalanced_parentheses
         raise ParseError(

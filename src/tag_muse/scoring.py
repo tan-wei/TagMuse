@@ -65,6 +65,13 @@ def _split_terms(text: str) -> tuple[str, ...]:
     return tuple(terms)
 
 
+_VALID_PART_KINDS = frozenset(("instrument", "voice", "collective"))
+_CHOIR_ANNOTATION = re.compile(r"([^()]+) \((.*)\)")
+_CHOIR_VOICES = re.compile(r"[SATB]+(?: and [SATB]+)*")
+_FOUR_HANDS = re.compile(r"(.+) Four Hands")
+_NUMBERED_TERM = re.compile(r"([+-]?[0-9]+) (.+)")
+
+
 def parse_instrumentation(
     text: str,
     *,
@@ -74,9 +81,9 @@ def parse_instrumentation(
     choir_atoms: Collection[str] = (),
 ) -> tuple[ScoringPart, ...]:
     aliases = {} if aliases is None else aliases
-    if any(target not in kinds for target in aliases.values()):
+    if aliases and not set(aliases.values()).issubset(kinds):
         raise ValueError("Every configured alias must refer directly to a known atom.")
-    if any(kind not in ("instrument", "voice", "collective") for kind in kinds.values()):
+    if not set(kinds.values()).issubset(_VALID_PART_KINDS):
         raise ValueError("Invalid configured scoring kind.")
     if any(kinds.get(atom) != "instrument" for atom in keyboard_atoms):
         raise ValueError("Keyboard atoms must be configured instruments.")
@@ -92,12 +99,12 @@ def parse_instrumentation(
         return ScoringPart(canonical, kinds[canonical], count, source)
 
     def parse_term(term: str) -> tuple[ScoringPart, ...]:
-        annotation = re.fullmatch(r"([^()]+) \((.*)\)", term)
+        annotation = _CHOIR_ANNOTATION.fullmatch(term)
         if annotation is not None:
             base, voices = annotation.groups()
             parsed = parse_term(base)
             if (
-                re.fullmatch(r"[SATB]+(?: and [SATB]+)*", voices) is None
+                _CHOIR_VOICES.fullmatch(voices) is None
                 or any(item.atom not in choir_atoms for item in parsed)
                 or sum(item.count for item in parsed) != len(voices.split(" and "))
             ):
@@ -105,10 +112,10 @@ def parse_instrumentation(
                     "invalid_choir_distribution", f"Unsupported choir distribution: {term!r}"
                 )
             return tuple(replace(item, source=term) for item in parsed)
-        hands = re.fullmatch(r"(.+) Four Hands", term)
+        hands = _FOUR_HANDS.fullmatch(term)
         if hands is not None and hands[1] in keyboard_atoms:
             return (part(hands[1], 2, term),)
-        numbered = re.fullmatch(r"([+-]?[0-9]+) (.+)", term)
+        numbered = _NUMBERED_TERM.fullmatch(term)
         if numbered is not None:
             return (part(numbered[2], int(numbered[1]), term),)
         return (part(term, 1, term),)
