@@ -28,11 +28,23 @@ from tag_muse.scoring import (
     PerformerKind,
     ScoringError,
     match_performers,
-    parse_instrumentation,
 )
 
 Value = TypeVar("Value", covariant=True)
 Status = Literal["passed", "failed", "blocked"]
+
+_YEAR_PATTERN = re.compile(r"[0-9]{4}")
+_GROUP_PARENS = re.compile(r"([^()]+) \((.+)\)")
+_VOLUME_MARKER = re.compile(
+    r"(?:\((?:CD|Vol\.?|Volume|Disc) ?[0-9]+\)|\b(?:Vol\.?|Volume) ?[0-9]+)"
+)
+_VOLUME_SPLIT = re.compile(
+    r"\s*(?:\((?:CD|Vol\.?|Volume|Disc) ?[0-9]+\)|\b(?:Vol\.?|Volume) ?[0-9]+)"
+)
+_TRAILING_VOLUME = re.compile(r"\s+(?:Vol\.?|Volume|Disc)\.?\s*[0-9]+.*$")
+_BRACKETED_PUBLISHER = re.compile(r"^(.*?\([^()]*\))")
+_DISC_MARKER = re.compile(r" \(CD [0-9]+\)$")
+_DISC_DIR_NAME = re.compile(r"(?:CD|Disc)[ _-]?[0-9]+", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -147,7 +159,7 @@ def _field_diagnostics(metadata: Metadata) -> tuple[Diagnostic, ...]:
                 )
             )
     year = metadata.recording_year.value
-    if year is not None and re.fullmatch(r"[0-9]{4}", year) is None:
+    if year is not None and _YEAR_PATTERN.fullmatch(year) is None:
         issues.append(
             Diagnostic(
                 metadata.path,
@@ -206,7 +218,7 @@ def _grouping_category_instrumentation(metadata: Metadata, policy: Policy) -> tu
     accept in a tag.
     """
     raw = _value(metadata.grouping)
-    match = re.fullmatch(r"([^()]+) \((.+)\)", raw)
+    match = _GROUP_PARENS.fullmatch(raw)
     category = match[1] if match is not None else raw
     default = policy.grouping_defaults.get(raw.strip()) or policy.grouping_defaults.get(
         category.strip()
@@ -226,13 +238,7 @@ def _grouping_category_instrumentation(metadata: Metadata, policy: Policy) -> tu
 
 def _assign_performers(metadata: Metadata, policy: Policy) -> PerformerAssignment:
     _, instrumentation = _grouping_category_instrumentation(metadata, policy)
-    parts = parse_instrumentation(
-        instrumentation,
-        kinds=policy.scoring_kinds,
-        aliases=policy.scoring_aliases,
-        choir_atoms=policy.choir_atoms,
-        keyboard_atoms=policy.keyboard_atoms,
-    )
+    parts = policy.parse_scoring(instrumentation)
     names = _value(metadata.performers)
     hints: dict[str, PerformerKind] = {}
     for name in names:
@@ -241,7 +247,7 @@ def _assign_performers(metadata: Metadata, policy: Policy) -> PerformerAssignmen
             if override not in ("person", "ensemble"):
                 raise ValueError(f"Invalid performer kind override for {name!r}.")
             hints[name] = override
-        elif any(re.search(pattern, name) for pattern in policy.ensemble_name_patterns):
+        elif policy.is_ensemble_name(name):
             hints[name] = "ensemble"
     return match_performers(
         parts,
@@ -875,10 +881,7 @@ def _is_edition_volume(listing: str, policy: Policy) -> bool:
     different claim — that the whole set is on one disc — and it is not accepted
     here, because nothing about a single disc can confirm it.
     """
-    volume_marker = re.compile(
-        r"(?:\((?:CD|Vol\.?|Volume|Disc) ?[0-9]+\)|\b(?:Vol\.?|Volume) ?[0-9]+)"
-    )
-    if not volume_marker.search(listing):
+    if not _VOLUME_MARKER.search(listing):
         return False
     # The series may run to the volume number or stop before it, and with the
     # volume inside the series name the number is not in brackets at all
@@ -901,15 +904,11 @@ def _series_candidates(listing: str) -> tuple[str, ...]:
     candidates: list[str] = []
     # Up to the volume marker. The listing may carry the marker in brackets or
     # as "Vol.4"; both are cut the same way.
-    head = re.split(
-        r"\s*(?:\((?:CD|Vol\.?|Volume|Disc) ?[0-9]+\)|\b(?:Vol\.?|Volume) ?[0-9]+)",
-        listing,
-        maxsplit=1,
-    )[0]
+    head = _VOLUME_SPLIT.split(listing, maxsplit=1)[0]
     candidates.append(head.strip(" ,"))
-    candidates.append(re.sub(r"\s+(?:Vol\.?|Volume|Disc)\.?\s*[0-9]+.*$", "", head).strip(" ,"))
+    candidates.append(_TRAILING_VOLUME.sub("", head).strip(" ,"))
     # The bracketed publisher, which is the series when the volume sits after it.
-    match = re.match(r"^(.*?\([^()]*\))", listing)
+    match = _BRACKETED_PUBLISHER.match(listing)
     if match is not None:
         candidates.append(match[1].strip(" ,"))
     return tuple(dict.fromkeys(candidate for candidate in candidates if candidate))
@@ -1206,17 +1205,29 @@ def audit_album(
     # from the programme and not from every file on the disc.
     programme = _programme(tracks, policy)
     program = _run(key, "album.program", lambda: _program(programme, policy))
+    formatted_performers: list[str] = []
+    years_text: list[str] = []
 
     def expected_names() -> tuple[str, ...]:
-        program = _program(programme, policy)
+        program_text = program.value if program.value is not None else _program(programme, policy)
         total = _one([track.disc_total for track in tracks], "disc_total")
         years = ", ".join(sorted({track.year for track in programme}))
-        base = f"{program} - {format_performers(programme, policy)} ({years})"
+        performers_text = format_performers(programme, policy)
+        formatted_performers.append(performers_text)
+        years_text.append(years)
+        base = f"{program_text} - {performers_text} ({years})"
         return tuple(base + (f" (CD {track.disc_number})" if total > 1 else "") for track in tracks)
 
     name = _run(key, "album.name", expected_names, ready=program.passed)
     if name.value is not None:
-        issues = _name_faults(tracks, programme, policy)
+        issues = _name_faults(
+            tracks,
+            programme,
+            policy,
+            expected_program=program.value,
+            performers=formatted_performers[0] if formatted_performers else None,
+            years=years_text[0] if years_text else None,
+        )
         if issues:
             name = Result(name.value, "failed", issues)
     return AlbumReport(
@@ -1236,7 +1247,13 @@ def _album_works(programme: Sequence[TrackInfo], policy: Policy) -> tuple[Work, 
 
 
 def _name_faults(
-    tracks: Sequence[TrackInfo], programme: Sequence[TrackInfo], policy: Policy
+    tracks: Sequence[TrackInfo],
+    programme: Sequence[TrackInfo],
+    policy: Policy,
+    *,
+    expected_program: str | None = None,
+    performers: str | None = None,
+    years: str | None = None,
 ) -> tuple[Diagnostic, ...]:
     """Check every track's album title against the forms the policy accepts.
 
@@ -1257,17 +1274,22 @@ def _name_faults(
     if not works or not programme:
         return ()
     groupings = tuple(track.metadata.grouping.value or "" for track in programme)
-    performers = format_performers(programme, policy)
-    years = ", ".join(sorted({track.year for track in programme}))
+    if performers is None:
+        performers = format_performers(programme, policy)
+    if years is None:
+        years = ", ".join(sorted({track.year for track in programme}))
     suffix = f" - {performers} ({years})"
     prefixes = tuple(
         dict.fromkeys(policy.composer_label(track.composer) + ": " for track in programme)
     )
-    expected = _program(programme, policy)
+    expected = expected_program if expected_program is not None else _program(programme, policy)
+    fault_cache: dict[str, str | None] = {}
     issues: list[Diagnostic] = []
     for track in tracks:
         listing = _listing_of(track.album, suffix, prefixes)
-        fault = album_fault(works, groupings, (), listing, policy)
+        if listing not in fault_cache:
+            fault_cache[listing] = album_fault(works, groupings, (), listing, policy)
+        fault = fault_cache[listing]
         if fault is not None:
             issues.append(
                 Diagnostic(
@@ -1301,7 +1323,7 @@ def _listing_of(album: str, suffix: str, composers: Sequence[str]) -> str:
     # A multi-disc title puts the disc number after the years, so the years are
     # not at the end and the suffix does not match as a whole. Removing the disc
     # marker first exposes them.
-    disc = re.search(r" \(CD [0-9]+\)$", listing)
+    disc = _DISC_MARKER.search(listing)
     if disc:
         listing = listing[: disc.start()]
     if suffix and listing.endswith(suffix):
@@ -1320,9 +1342,9 @@ def directory_album_key(path: str, *, fold_disc_directories: bool = True) -> str
     parent = PurePosixPath(path).parent
     if not fold_disc_directories:
         return str(parent)
-    if re.fullmatch(r"(?:CD|Disc)[ _-]?[0-9]+", parent.name, re.IGNORECASE):
+    if _DISC_DIR_NAME.fullmatch(parent.name):
         return str(parent.parent)
-    return re.sub(r" \(CD [0-9]+\)$", "", str(parent))
+    return _DISC_MARKER.sub("", str(parent))
 
 
 def audit_records(
