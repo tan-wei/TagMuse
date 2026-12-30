@@ -126,11 +126,12 @@ def classify_family(body: str) -> str:
     return family
 
 
+_WORK_NUMBER = re.compile(r"No\.([0-9]+)")
+
+
 def extract_work_number(body: str) -> int | None:
     """Extract the work number from a body like 'Piano Sonata No.14'."""
-    import re
-
-    num = re.search(r"No\.([0-9]+)", body)
+    num = _WORK_NUMBER.search(body)
     if num is None:
         return None
     return int(num.group(1))

@@ -6,6 +6,7 @@ Rules are organized into registries by category and executed in priority order.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -61,28 +62,39 @@ class RegexRule:
     priority: int = 0
     terminal: bool = True
     extraction_map: dict[str, int | str] = field(default_factory=dict)
+    _compiled: re.Pattern[str] = field(init=False, repr=False, compare=False)
     # extraction_map: group_name_or_index -> extracted_key
     # e.g. {"kind": "librettist"} inserts literal value
     # e.g. {"text_author": 1} uses regex group 1
 
-    def match(self, text: str) -> bool:
-        import re
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_compiled", re.compile(self.pattern))
 
-        return re.match(self.pattern, text) is not None
-
-    def extract(self, text: str) -> dict[str, Any]:
-        import re
-
-        match = re.match(self.pattern, text)
-        if match is None:
-            return {}
+    def _extract_from_match(self, match: re.Match[str]) -> dict[str, Any]:
         result: dict[str, Any] = {}
         for key, source in self.extraction_map.items():
             if isinstance(source, str):
                 result[key] = source
             else:
-                result[key] = match.group(source).strip() if match.group(source) else ""
+                group = match.group(source)
+                result[key] = group.strip() if group else ""
         return result
+
+    def apply(self, text: str) -> dict[str, Any] | None:
+        """Match and extract in a single regex pass, returning None on miss."""
+        match = self._compiled.match(text)
+        if match is None:
+            return None
+        return self._extract_from_match(match)
+
+    def match(self, text: str) -> bool:
+        return self._compiled.match(text) is not None
+
+    def extract(self, text: str) -> dict[str, Any]:
+        match = self._compiled.match(text)
+        if match is None:
+            return {}
+        return self._extract_from_match(match)
 
 
 @dataclass(frozen=True)
@@ -121,7 +133,15 @@ class RuleRegistry:
     def apply_first(self, text: str) -> RuleMatch | None:
         """Try each rule in priority order, returning the first match."""
         for rule in self.rules:
-            if rule.match(text):
+            if isinstance(rule, RegexRule):
+                extracted = rule.apply(text)
+                if extracted is not None:
+                    return RuleMatch(
+                        rule_name=rule.name,
+                        extracted=extracted,
+                        remaining_input=text,  # caller handles stripping
+                    )
+            elif rule.match(text):
                 return RuleMatch(
                     rule_name=rule.name,
                     extracted=rule.extract(text),
@@ -133,7 +153,20 @@ class RuleRegistry:
         """Apply all matching rules, returning all results."""
         results: list[RuleMatch] = []
         for rule in self.rules:
-            if rule.match(text):
+            if isinstance(rule, RegexRule):
+                extracted = rule.apply(text)
+                if extracted is None:
+                    continue
+                results.append(
+                    RuleMatch(
+                        rule_name=rule.name,
+                        extracted=extracted,
+                        remaining_input=text,
+                    )
+                )
+                if rule.terminal:
+                    break
+            elif rule.match(text):
                 results.append(
                     RuleMatch(
                         rule_name=rule.name,

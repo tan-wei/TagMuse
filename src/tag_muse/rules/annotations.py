@@ -36,6 +36,12 @@ _ARRANGEMENT_VERBS = (
 # ---------------------------------------------------------------------------
 
 
+_EDITION_PATTERN = re.compile(
+    r"(?:(?:first|second|third|revised) edition(?:, .+)?|[^,]+ edition(?: of .+)?(?:, .+)?)"
+)
+_EXCERPT_PATTERN = re.compile(r" \[(excerpts?)\]")
+
+
 def _make_annotation_registry() -> RuleRegistry:
     registry = RuleRegistry("annotation")
 
@@ -442,14 +448,7 @@ def _make_annotation_registry() -> RuleRegistry:
     registry.add(
         CallableRule(
             name="edition",
-            match_fn=lambda text: (
-                re.fullmatch(
-                    r"(?:(?:first|second|third|revised) edition(?:, .+)?"
-                    r"|[^,]+ edition(?: of .+)?(?:, .+)?)",
-                    text,
-                )
-                is not None
-            ),
+            match_fn=lambda text: _EDITION_PATTERN.fullmatch(text) is not None,
             extract_fn=lambda text: {"kind": "version", "edition": text},
             priority=6,
             terminal=True,
@@ -569,7 +568,7 @@ def strip_annotations(
     # Excerpt marker in square brackets. It may be singular or plural, and may
     # sit at the very end of the body or immediately before the catalogue cut
     # ("[excerpt], Op.61"). Both are the same claim: this is not the whole work.
-    excerpt_match = re.search(r" \[(excerpts?)\]", body)
+    excerpt_match = _EXCERPT_PATTERN.search(body)
     if excerpt_match is not None:
         is_excerpt = True
         trace.append(
