@@ -8,6 +8,7 @@ Two layers:
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 PerformerKind = Literal["person", "ensemble"]
@@ -24,8 +25,6 @@ def classify_performer(
     Returns None if the name cannot be classified by any rule.
     Exact overrides take precedence over pattern matching.
     """
-    import re
-
     # Layer 1: Exact overrides
     if exact_overrides and name in exact_overrides:
         return exact_overrides[name]

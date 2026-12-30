@@ -44,12 +44,18 @@ class TagDate:
     precision: Literal["year", "month", "day"]
 
 
+_DATE_YEAR = re.compile(r"[0-9]{4}")
+_DATE_MONTH = re.compile(r"[0-9]{4}-[0-9]{2}")
+_DATE_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_ID3_POSITION = re.compile(r"([0-9]+)(?:/([0-9]+))?")
+
+
 def parse_date(text: str) -> TagDate:
-    if re.fullmatch(r"[0-9]{4}", text):
+    if _DATE_YEAR.fullmatch(text):
         return TagDate(date(int(text), 1, 1), "year")
-    if re.fullmatch(r"[0-9]{4}-[0-9]{2}", text):
+    if _DATE_MONTH.fullmatch(text):
         return TagDate(date.fromisoformat(text + "-01"), "month")
-    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
+    if _DATE_DAY.fullmatch(text):
         return TagDate(date.fromisoformat(text), "day")
     raise ValueError(f"Unsupported date: {text!r}")
 
@@ -139,7 +145,7 @@ def _position(tags: Mapping[str, object], key: str | None, style: str, index: in
         text = _single(tags, key)
         if text.state != "present" or text.value is None:
             return Field(text.state, None, key, text.reason)
-        match = re.fullmatch(r"([0-9]+)(?:/([0-9]+))?", text.value)
+        match = _ID3_POSITION.fullmatch(text.value)
         if match is None:
             return Field("invalid", None, key, "Expected an integer or number/total.")
         part = match[index + 1]

@@ -653,7 +653,7 @@ def _claims_counted_works(
     )
 
 
-def _item_bounds(text: str, pool: Sequence[Work | None], policy: Policy) -> tuple[int, ...]:
+def _item_bounds(text: str) -> tuple[int, ...]:
     """Where an item of a listing could end, shortest first.
 
     A listing is a sequence of items joined by ", " and "; ", and each item is
@@ -765,7 +765,7 @@ def _items_at(
     offering every boundary would make a long listing quadratic for no gain.
     """
     found: list[tuple[int, tuple[int, ...]]] = []
-    for bound in _item_bounds(text, pool, policy)[:_MAX_ITEM_CUTS]:
+    for bound in _item_bounds(text)[:_MAX_ITEM_CUTS]:
         candidate = text[:bound].strip(" ,;")
         if not candidate:
             continue

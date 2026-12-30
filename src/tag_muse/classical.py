@@ -11,6 +11,7 @@ from tag_muse.metadata import DEFAULT_MAPPINGS, FormatMapping
 from tag_muse.rules.annotations import strip_annotations
 from tag_muse.rules.base import ParseError as ParseError
 from tag_muse.rules.family import classify_family, extract_work_number, work_type_name
+from tag_muse.rules.performers import DEFAULT_ENSEMBLE_PATTERNS, DEFAULT_PERFORMER_OVERRIDES
 from tag_muse.scoring import (
     PartKind,
     PerformerKind,
@@ -541,7 +542,6 @@ _INSTRUMENTS = (
     "Accordion",
     "Harmonium",
     "Viola d'Amore",
-    "Oboe d'Amore",
     "Natural Horn",
     "Natural Trumpet",
     "Traverso",
@@ -744,15 +744,9 @@ class Policy:
         "Female Chorus",
     )
     ensemble_pools: tuple[tuple[str, ...], ...] = (("Violin", "Viola", "Cello", "Double Bass"),)
-    ensemble_name_patterns: tuple[str, ...] = (
-        r"\b(?:Quartet|Quartett|Quintet|Ensemble|Orchestra|Choir|Chorus|Philharmonic|Musici|Musiciens|Camerata|Consort|Soloists|Singers|Players)\b",
-    )
+    ensemble_name_patterns: tuple[str, ...] = DEFAULT_ENSEMBLE_PATTERNS
     performer_kind_overrides: Mapping[str, PerformerKind] = field(
-        default_factory=lambda: MappingProxyType(
-            {
-                "I Musici": "ensemble",
-            }
-        )
+        default_factory=lambda: MappingProxyType(DEFAULT_PERFORMER_OVERRIDES)
     )
     max_named_composers: int = 3
     max_listed_works: int = 6

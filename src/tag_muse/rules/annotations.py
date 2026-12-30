@@ -711,17 +711,3 @@ def strip_annotations(
         merged["arrangement_target"] = merged.pop("arrangement_source")
 
     return body, merged, trace
-
-
-def _top_level_positions(text: str, separator: str) -> tuple[int, ...]:
-    """Find positions of separator that are at depth 0 (not inside nested parens)."""
-    depth = 0
-    positions: list[int] = []
-    for pos, ch in enumerate(text):
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-        if depth == 0 and text.startswith(separator, pos):
-            positions.append(pos)
-    return tuple(positions)
